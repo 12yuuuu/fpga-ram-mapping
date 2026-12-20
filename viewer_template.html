@@ -1,0 +1,2229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAM Mapper · Search Replay</title>
+<!-- Search replay page of show_mapping.py (RAM mapper, optional viewer).
+     show_mapping.py puts the data into the data block (id="data") near the end. -->
+<!--
+  GenAI use: I discussed my ideas for the first version of this design with
+  Claude Opus 5.5. Claude wrote the later versions, including this file,
+  during debugging and code review, after I confirmed each change, and I
+  checked each of them. I code-reviewed the complete file and all comments
+  myself (with wording suggested by Claude).
+-->
+<style>
+:root {
+  --font:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Helvetica Neue", Arial, sans-serif;
+  --ink: #1D1D1F;
+  --ink2: #8A8A8E;
+  --hair: #ECECEF;
+  --soft: #F5F5F6;
+  --track: #EFEFF1;
+  --blue: #1D1D1F;
+  --red: #B85A52;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  margin: 0;
+  background: #FFFFFF;
+}
+body {
+  font-family: var(--font);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+button {
+  font-family: var(--font);
+}
+
+/* One screen: header, then three columns that share the height evenly. */
+.app {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100vh;
+  min-height: 680px;
+  padding: 14px 22px 22px;
+}
+.grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  min-width: 0;
+}
+.col > .card {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* ---------- cards ---------- */
+.card {
+  background: #FFFFFF;
+  border-radius: 22px;
+  border: 1px solid var(--hair);
+  box-shadow: var(--shadow);
+  padding: 20px 24px 22px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  min-width: 0;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex: 0 0 auto;
+}
+.card-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.info-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: none;
+  background: var(--soft);
+  color: var(--ink2);
+  font: 600 13px var(--font);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.info-btn:hover {
+  background: #E8E8ED;
+  color: var(--ink);
+}
+.fill-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: 12px;
+}
+
+/* ---------- header (also the player) ---------- */
+.topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 4px 4px 0;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex-shrink: 0;
+}
+.logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  position: relative;
+  background: var(--ink);
+}
+.logo::before,
+.logo::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  height: 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.95);
+}
+.logo::before {
+  top: 9px;
+  right: 12px;
+}
+.logo::after {
+  top: 18px;
+  left: 12px;
+}
+.title {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.picker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.icon-btn:hover {
+  background: var(--soft);
+}
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  outline: none;
+  border-radius: 999px;
+  padding: 8px 32px 8px 15px;
+  font: 600 15px var(--font);
+  color: var(--ink);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  background: var(--soft)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath \
+d='M1 1l4 4 4-4' fill='none' stroke='%2386868B' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E")
+    no-repeat right 13px center;
+}
+.player {
+  flex: 1 1 auto;
+  min-width: 260px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pbtn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+.pbtn:hover {
+  background: var(--soft);
+}
+.play {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--ink);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+  transition: transform 0.15s ease;
+  margin: 0 2px;
+}
+.play:hover {
+  transform: scale(1.05);
+}
+.pbtn svg,
+.play svg {
+  display: block;
+}
+.scrub-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  margin-left: 10px;
+}
+.ticks {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 0;
+  pointer-events: none;
+}
+.ticks span {
+  position: absolute;
+  top: -6px;
+  width: 1.5px;
+  height: 12px;
+  margin-left: -0.75px;
+  border-radius: 1px;
+  background: #D4D4D8;
+}
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  outline: none;
+  margin: 0;
+  position: relative;
+  background: linear-gradient(90deg, var(--ink) 0%, var(--ink) var(--fillp, 0%), #E6E6E9 var(--fillp, 0%));
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  cursor: pointer;
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.22);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: #FFFFFF;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+.speed {
+  flex-shrink: 0;
+  min-width: 52px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: none;
+  background: var(--soft);
+  font: 600 14px var(--font);
+  color: var(--ink);
+  cursor: pointer;
+  margin-left: 10px;
+}
+.speed:hover {
+  background: #E8E8ED;
+}
+
+/* ---------- search card ---------- */
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--soft);
+  margin: 0 0 4px;
+  flex: 0 0 auto;
+}
+.seg button {
+  border: none;
+  background: transparent;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink2);
+  cursor: pointer;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: all 0.2s ease;
+}
+.seg button .mark {
+  font-weight: 600;
+  color: var(--ink2);
+}
+.seg button.done {
+  color: var(--ink);
+}
+.seg button.on {
+  background: #FFFFFF;
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+.seg button.empty:not(.on) {
+  opacity: 0.45;
+}
+.tstrip {
+  position: relative;
+  flex: 0 0 auto;
+  height: 96px;
+  margin: 12px 0 4px;
+}
+.stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 180px;
+}
+#tstrip,
+#descent {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 6px;
+  flex: 0 0 auto;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.chart-head .ttl {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chart-head .ttl b {
+  font-weight: 700;
+}
+.chart-head .axis {
+  font-size: 13px;
+  color: var(--ink2);
+}
+.chart-legend {
+  margin-top: 8px;
+  min-height: 22px;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  margin-top: 6px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--soft);
+  font-size: 15px;
+  line-height: 1.4;
+  flex: 0 0 auto;
+}
+.status .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--blue);
+}
+.status b {
+  font-weight: 650;
+}
+
+/* ---------- fit check card ---------- */
+.res-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+}
+.res-row .track {
+  grid-column: 1 / -1;
+}
+.res-name {
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.res-name i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.res-num {
+  font-size: 14px;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.res-num span {
+  color: var(--ink2);
+  font-weight: 500;
+}
+.res-num.over {
+  color: var(--red);
+}
+.track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.track .fillbar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  transition: width 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.track .overbar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 0 999px 999px 0;
+  background: repeating-linear-gradient(135deg, #B85A52 0 4px, #DDB0AB 4px 8px);
+}
+.track .line100 {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 1.5px;
+  border-radius: 1px;
+  background: var(--ink);
+  opacity: 0.25;
+}
+.range-big {
+  text-align: center;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+/* ---------- result card ---------- */
+.big {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.big .n {
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.big .u {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink2);
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: var(--soft);
+  font-size: 14px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.pill i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.pill b {
+  font-weight: 650;
+}
+.pill.ok {
+  background: #EEF3F0;
+  color: #3F6E57;
+  font-weight: 600;
+}
+.pill.gap {
+  background: #F6F0E6;
+  color: #86622A;
+  font-weight: 600;
+}
+.pills-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink2);
+  align-self: center;
+  margin-right: 4px;
+}
+.gauges {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  text-align: center;
+}
+.gauge svg {
+  width: min(100%, 86px);
+  height: auto;
+  display: block;
+  margin: 0 auto 6px;
+}
+.gauge .gname {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- price card ---------- */
+.spark-box {
+  flex: 1 1 auto;
+  min-height: 90px;
+  position: relative;
+}
+#spark {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+.legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 12px;
+  font-size: 14px;
+  flex: 0 0 auto;
+  color: var(--ink2);
+}
+.legend-row span {
+  gap: 7px !important;
+}
+.legend-row span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.legend-row i {
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+  display: inline-block;
+}
+.legend-row b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.flat {
+  flex: 1 1 auto;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+/* ---------- overview ---------- */
+.geo {
+  font-size: 14px;
+  color: var(--ink2);
+  white-space: nowrap;
+}
+.geo b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.bars {
+  flex: 1 1 auto;
+  min-height: 50px;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+}
+.bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 2px;
+  cursor: pointer;
+  background: #DCDCE0;
+  transition: background 0.15s ease;
+}
+.bar:hover {
+  background: #B4B4BA;
+}
+.bar.sel {
+  background: var(--ink);
+}
+
+/* ---------- popover and tooltip ---------- */
+.popover {
+  position: fixed;
+  z-index: 50;
+  max-width: 420px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  font-size: 14px;
+  line-height: 1.6;
+  background: #FFFFFF;
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 16px 48px rgba(0, 0, 0, 0.16);
+}
+.popover h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.popover p {
+  margin: 0 0 6px;
+}
+.popover ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.popover li {
+  margin-bottom: 4px;
+}
+.tip {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  background: #FFFFFF;
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 10px 30px rgba(0, 0, 0, 0.14);
+  white-space: nowrap;
+}
+
+/* SVG text in the search drawing */
+#tstrip text,
+#descent text {
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+}
+.pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse 1.8s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.1;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.04;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+
+@media (min-width: 1600px) and (min-height: 940px) {
+  .card {
+    padding: 24px 28px 26px;
+  }
+  .card-head h2 {
+    font-size: 19px;
+  }
+  .seg button {
+    font-size: 15px;
+  }
+  .status {
+    font-size: 16.5px;
+    min-height: 56px;
+  }
+  .chart-head {
+    font-size: 16.5px;
+  }
+  .tstrip {
+    height: 100px;
+  }
+  .res-name,
+  .res-num {
+    font-size: 15.5px;
+  }
+  .track {
+    height: 15px;
+  }
+  .big .n {
+    font-size: 48px;
+  }
+  .big .u {
+    font-size: 20px;
+  }
+  .pill,
+  .legend-row,
+  .geo,
+  .pills-label {
+    font-size: 15px;
+  }
+  .gauge svg {
+    width: min(100%, 106px);
+  }
+  .gauge .gname {
+    font-size: 14.5px;
+  }
+}
+@media (max-height: 760px), (max-width: 1350px) {
+  .app {
+    gap: 12px;
+    padding: 10px 16px 16px;
+  }
+  .grid,
+  .col {
+    gap: 14px;
+  }
+  .card {
+    padding: 15px 18px 16px;
+  }
+  .card-head {
+    margin-bottom: 10px;
+  }
+  .tstrip {
+    height: 90px;
+    margin-top: 8px;
+  }
+  .chart-head {
+    margin: 4px 0 4px;
+  }
+  .gauge svg {
+    width: min(100%, 72px);
+  }
+  .big .n {
+    font-size: 34px;
+  }
+  .pill {
+    padding: 6px 11px;
+  }
+  .pills {
+    gap: 6px;
+  }
+}
+/* Smaller windows: the cards stack and the page scrolls. */
+@media (max-width: 1100px) {
+  .app {
+    height: auto;
+    min-height: 0;
+  }
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .player {
+    order: 5;
+    flex-basis: 100%;
+  }
+  .grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .col {
+    display: contents;
+  }
+  .search {
+    grid-column: 1 / -1;
+  }
+  .stage {
+    flex: 0 0 auto;
+    height: 360px;
+  }
+  .col > .card {
+    flex: none;
+  }
+  .spark-box {
+    height: 160px;
+    flex: none;
+  }
+  .bars {
+    height: 90px;
+    flex: none;
+  }
+}
+@media (max-width: 700px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo"></div>
+      <div class="title">RAM Mapper</div>
+    </div>
+    <div class="picker">
+      <button class="icon-btn" id="prevCircuit" aria-label="previous circuit"
+        title="Previous circuit (↑)">&lsaquo;</button>
+      <select id="circuitSelect" aria-label="circuit"></select>
+      <button class="icon-btn" id="nextCircuit" aria-label="next circuit" title="Next circuit (↓)">&rsaquo;</button>
+    </div>
+    <div class="player">
+      <button class="pbtn" id="restartBtn" title="Play all circuits from the first"></button>
+      <button class="pbtn" id="backBtn" title="Previous step (←)"></button>
+      <button class="play" id="playBtn" title="Play / pause (Space)"></button>
+      <button class="pbtn" id="fwdBtn" title="Next step (→)"></button>
+      <div class="scrub-wrap">
+        <div class="ticks" id="ticks"></div>
+        <input type="range" id="scrub" min="0" max="1" value="0" aria-label="step">
+      </div>
+      <button class="speed" id="speedBtn" title="Speed">5×</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="col">
+      <section class="card search">
+        <div class="card-head">
+          <h2>Binary search on chip size T</h2>
+          <div class="head-right"><button class="info-btn" data-info="search" aria-label="info">i</button></div>
+        </div>
+        <div class="seg" id="phaseChips"></div>
+        <div class="tstrip" id="tstripBox"><svg id="tstrip" aria-label="tries of the binary search"></svg></div>
+        <div class="chart-head">
+          <span class="ttl" id="descentTitle"></span><span class="axis" id="descentAxis"></span>
+        </div>
+        <div class="stage" id="stage"><svg id="descent" aria-label="repair step"></svg></div>
+        <div class="legend-row chart-legend" id="descentLegend"></div>
+        <div class="status"><span class="dot" id="statusDot"></span><span id="statusText"></span></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card check">
+        <div class="card-head">
+          <h2>Does it fit at T?</h2>
+          <div class="head-right"><button class="info-btn" data-info="check" aria-label="info">i</button></div>
+        </div>
+        <div class="fill-body" id="checkBody"></div>
+      </section>
+
+      <section class="card price">
+        <div class="card-head">
+          <h2>Price search</h2>
+          <div class="head-right"><button class="info-btn" data-info="price" aria-label="info">i</button></div>
+        </div>
+        <div class="spark-box" id="sparkBox"><svg id="spark" aria-label="price search"></svg></div>
+        <div class="flat" id="priceFlat" hidden></div>
+        <div class="legend-row" id="priceLegend"></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card result">
+        <div class="card-head">
+          <h2>Final result</h2>
+          <div class="head-right"><button class="info-btn" data-info="result" aria-label="info">i</button></div>
+        </div>
+        <div class="fill-body" id="resultBody"></div>
+      </section>
+
+      <section class="card overview" style="flex-grow:0.55">
+        <div class="card-head">
+          <h2>All 69 circuits</h2>
+          <div class="head-right">
+            <span class="geo" id="geomean"></span>
+            <button class="info-btn" data-info="overview" aria-label="info">i</button>
+          </div>
+        </div>
+        <div class="bars" id="overviewBars"></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="popover" id="popover" hidden></div>
+<div class="tip" id="tip" hidden></div>
+
+<script id="data" type="application/json">__DATA__</script>
+<script type="module">
+// Search replay page of show_mapping.py (RAM mapper, optional viewer).
+// show_mapping.py puts the data into the data block (id="data") of the page.
+/*
+ * GenAI use: I discussed my ideas for the first version of this design with
+ * Claude Opus 5.5. Claude wrote the later versions, including this file,
+ * during debugging and code review, after I confirmed each change, and I
+ * checked each of them. I code-reviewed the complete file and all comments
+ * myself (with wording suggested by Claude).
+ */
+
+// ======================================================================
+// Data, colours, text
+// ======================================================================
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const RES = DATA.resources;
+const CIRCUITS = DATA.circuits;
+
+const INK = "#1D1D1F"; // text, the try on screen and the answer: the one accent
+const GRAY = "#8A8A8E"; // secondary text
+const WHITE = "#FFFFFF";
+const TRACK = "#EFEFF1"; // the range bar
+const KEPT = "#3A3A3C"; // the part of the range that is kept
+const FIT = "#4F8A6B";
+const STUCK = "#B85A52";
+const KICK = "#BD8A45";
+const RESULT_COLOR = { fits: FIT, nofit: STUCK, impossible: "#7C6AA0", noproof: KICK };
+const PHASE_NAME = { long_search: "Long search", short_search: "Short search", whole_number: "Proof" };
+
+// The text of the "i" button of each card.
+const INFO = {
+  search: [
+    "<h3>Binary search on the chip size T</h3><p>Top: one circle per T tried in this phase, and the range [L, U] ",
+    "still searched (U = best plan so far). The dot is T; the dark part is the range kept.</p><p>Chart: the repair ",
+    "step for this T. It changes one RAM at a time, and the line is the overflow above T after each change: tiles ",
+    "over T, added over all resources (log scale). At 0 the plan fits.</p><ul><li>A line that stops above 0 is ",
+    "stuck: no single change lowers it any more (a local minimum).</li><li>Amber marks are kicks: one change that ",
+    "makes it worse first, to get out of a dead end. Kicks that did not help are not drawn; the legend counts ",
+    "them.</li><li>Black line: repair from the best plan so far. Gray line: from the plan chosen at the best ",
+    "prices, tried when the first one is stuck.</li><li>Green try: the plan fits, U moves down. Red: stuck, L ",
+    "moves up to T + 1 (this is no proof). Purple (proof phase): T is proven impossible, L moves up. Orange ",
+    "(proof phase): not proven, U moves down to T.</li><li>Red line, after the short search wins: the long ",
+    "search's best plan, repaired at the short search's answer.</li><li>Keys: Space play / pause, ← → step, ",
+    "↑ ↓ circuit. Play goes on through the next circuits; ↺ plays all circuits from the first.</li></ul>",
+  ].join(""),
+  check: [
+    "<h3>Does it fit at T?</h3><p>What the plan of this step needs of each resource, against what a chip of T ",
+    "tiles has. Past the 100% line it does not fit (red stripes).</p><ul><li>Logic tiles = the circuit's logic + ",
+    "LUTRAM blocks + extra LUTs ÷ 10.</li><li>LUTRAM, 8K and 128K blocks come with the chip at the handout's ",
+    "ratios.</li><li>Proof steps have no plan: the bar is the cheapest choice of every RAM (weighted by the ",
+    "prices) against what the chip allows.</li></ul>",
+  ].join(""),
+  price: [
+    "<h3>Price search</h3><p>Each search starts with a price search: every resource gets a price and every RAM ",
+    "picks its cheapest option.</p><ul><li>Black: the lower bound L, round by round (a weighted average is never ",
+    "above the maximum).</li><li>Light gray: the best plan U seen so far.</li><li>Orange dashes: the final ",
+    "answer.</li></ul>",
+  ].join(""),
+  result: [
+    "<h3>Final result</h3><p>The result handed in for this circuit, recounted from mapping.txt with the checker's ",
+    "rules: chip size, area, the limiting resource, whether the lower bound proves it smallest, how much of each ",
+    "resource the chip uses, and how the logical RAMs are built.</p>",
+  ].join(""),
+  overview: [
+    "<h3>All 69 circuits</h3><p>Bar height = chip area (log scale); the dark bar is the circuit on screen. Hover ",
+    "for numbers and the limiting resource, click to open. Geomean = the number the checker prints.</p>",
+  ].join(""),
+};
+
+// ======================================================================
+// Small helpers
+// ======================================================================
+const EPS = 1e-9; // smaller differences count as none
+const HALF = 0.5;
+const AREA_UNIT = 1e8; // areas are shown in units of 10^8
+const AREA_DIGITS = 3;
+
+const numberFormat = new Intl.NumberFormat("en-US");
+// A whole number with thousands separators.
+const fmt = (v) => numberFormat.format(Math.round(v));
+// A number with one digit after the point.
+const fmt1 = (v) => Number(v).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+// A whole number as fmt, any other number as fmt1.
+const num1 = (v) => (Number.isInteger(v) ? fmt(v) : fmt1(v));
+// `v` limited to [a, b].
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+// The point a fraction `k` of the way from a to b.
+const lerp = (a, b, k) => a + (b - a) * k;
+// Easing curves of the animations (x from 0 to 1).
+const easeInOut = (x) => (x < HALF ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+// Easing that overshoots a little before it settles.
+const easeBack = (x) => {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+};
+// The element with this id.
+const $ = (id) => document.getElementById(id);
+// An area such as "1.968×10⁸".
+const areaText = (area) => (area / AREA_UNIT).toFixed(AREA_DIGITS) + "×10⁸";
+// A resource by its id ("logic", "lutram", "t2", ...).
+const resById = (id) => RES.find((r) => r.id === id);
+// The name of a resource as the page shows it.
+const resName = (r) => (r.kind === "logic" ? "Logic" : r.name);
+// A number in bold.
+const bold = (v) => `<b>${v}</b>`;
+// In the whole-number phase a try that is not proven impossible lowers U (the bound cannot pass T).
+const kindOf = (phase, probe) => (phase.name === "whole_number" && probe.result === "nofit" ? "noproof" : probe.result);
+
+// ======================================================================
+// Steps of one circuit: phase start, every try, then the answer
+// ======================================================================
+const SPEED = { start: 5, fastest: 10, slowest: 1, double: 2 }; // the speed button goes through these, in order
+const SPEEDS = Object.values(SPEED);
+const state = { ci: 0, steps: [], step: 0, p: 1, playing: false, speed: SPEEDS[0], hold: 0, last: 0 };
+// The circuit on screen.
+const circuit = () => CIRCUITS[state.ci];
+
+// Times in ms at 1x speed.
+const DURATION = { try: 1400, perPoint: 4, maxPoints: 250, start: 900, answer: 1200 };
+const HOLD = 600; // pause after a step while playing
+const HOLD_END = 1800; // pause on the answer, before the next circuit
+const REVEAL = { afterRepair: 0.86, plain: 0.45 }; // when the result of a try is shown (share of the step)
+
+// The steps of a circuit: for every phase its start, its tries and its comparison; then the answer.
+function buildSteps(c) {
+  const steps = [];
+  c.phases.forEach((phase, pi) => {
+    steps.push({ kind: "start", pi });
+    phase.probes.forEach((probe, j) => steps.push({ kind: "probe", pi, j }));
+    if (phase.compare) steps.push({ kind: "compare", pi });
+  });
+  steps.push({ kind: "answer", pi: Math.max(0, c.phases.length - 1) });
+  return steps;
+}
+
+// The try (or the comparison) a step shows, or null.
+function itemOf(step) {
+  const c = circuit();
+  if (!c.phases.length) return null;
+  const phase = c.phases[step.pi];
+  if (step.kind === "probe") return phase.probes[step.j];
+  if (step.kind === "compare") return phase.compare;
+  return null;
+}
+
+// The repairs of a step, or null if it has none.
+function repairsOf(step) {
+  const it = itemOf(step);
+  return it && it.repairs && it.repairs.length ? it.repairs : null;
+}
+
+// When the result of a step is shown: after the repair lines are drawn.
+const revealAt = (step) => (repairsOf(step) ? REVEAL.afterRepair : REVEAL.plain);
+
+// True once the result of the step on screen is shown.
+function resultShown() {
+  const st = state.steps[state.step];
+  return !itemOf(st) || state.p >= revealAt(st);
+}
+
+// How long a step plays at 1x (the player starts at 5x).
+function stepDuration(step) {
+  const reps = repairsOf(step);
+  if (step.kind === "probe" || step.kind === "compare") {
+    const points = reps ? reps.reduce((n, r) => n + r.path.length, 0) : 0;
+    return DURATION.try + DURATION.perPoint * Math.min(points, DURATION.maxPoints);
+  }
+  return step.kind === "start" ? DURATION.start : DURATION.answer;
+}
+
+// ======================================================================
+// Search drawing. Top: the tries of this phase and the range [L, U].
+// Below: the repair step of the try on screen, one line per start.
+// ======================================================================
+const START = {
+  best: { name: "Best plan so far", color: INK },
+  prices: { name: "Plan at the best prices", color: "#9A9AA0" },
+  near: { name: "Near miss of the proof", color: INK },
+  long_best: { name: "Long search's best plan", color: STUCK },
+};
+// Name and colour of the line of one repair, by where it started.
+const startOf = (r) => START[r.start] || { name: r.start, color: INK };
+
+// Text styles of the drawings (size in px, weight, colour).
+const TEXT = {
+  axis: { size: 13, weight: 500, fill: GRAY }, // tick labels, L and U
+  mark: { size: 13, weight: 650 }, // "fits" and "kick"
+  tryNumber: { size: 13, weight: 600 },
+  tryLabel: { size: 14, weight: 700 },
+  messageBig: { size: 22, weight: 600, fill: INK, anchor: "middle" },
+  messageSmall: { size: 15, weight: 500, fill: GRAY, anchor: "middle" },
+};
+
+// SVG text at (x, y) in a text style (anchor "start" unless the style says otherwise).
+function svgText(x, y, text, style) {
+  const anchor = style.anchor || "start";
+  const css = `font-size:${style.size}px;font-weight:${style.weight};fill:${style.fill}`;
+  return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor}" style="${css}">${text}</text>`;
+}
+
+// Layout of the strip of tries (px).
+const STRIP = {
+  radius: 11, // circle of one try
+  top: 13, // centre of the circles
+  maxGap: 32, // between circles
+  numberDrop: 4.6, // the try number below the circle centre
+  side: 4, // ends of the range bar
+  barFromBottom: 34,
+  barHeight: 8,
+  dotRadius: 8, // the dot of T
+  labelRise: 17, // the T label above the bar
+  labelEdge: 90, // a T label this close to an end is anchored at that end
+  textFromBottom: 4, // L and U
+  appear: 0.18, // the dot of T grows in during this share of the step
+};
+
+// The range a step shows in the strip, the T it tries, and how far the try is.
+function stripState(phase, step) {
+  const n = phase.probes.length;
+  if (step.kind === "start") return { cur: -1, range: phase.range, T: null };
+  if (step.kind === "probe") {
+    const pr = phase.probes[step.j];
+    return { cur: step.j, range: [pr.low, pr.high], T: pr.T, kind: kindOf(phase, pr), next: pr.next };
+  }
+  if (step.kind === "compare") {
+    const kind = phase.compare.result === "fits" ? "fits" : "nofit";
+    return { cur: n, range: phase.end, T: phase.compare.T, kind, compare: true };
+  }
+  return { cur: n, range: phase.end, T: null };
+}
+
+// One circle per try of this phase: done tries in their result colour, the try on screen in ink.
+function stripCircles(phase, st, W) {
+  const out = [];
+  const n = phase.probes.length;
+  const r = STRIP.radius;
+  const gap = n > 1 ? Math.min(STRIP.maxGap, (W - 2 * r - 2) / (n - 1)) : STRIP.maxGap;
+  const shown = resultShown();
+  phase.probes.forEach((pr, i) => {
+    const x = r + 1 + i * gap;
+    const done = i < st.cur || (i === st.cur && shown);
+    const color = done ? RESULT_COLOR[kindOf(phase, pr)] : i === st.cur ? INK : WHITE;
+    const stroke = done || i === st.cur ? color : "#DADADE";
+    const circle = `cx="${x.toFixed(1)}" cy="${STRIP.top}" r="${r}"`;
+    out.push(`<circle ${circle} fill="${color}" stroke="${stroke}" stroke-width="1.5"/>`);
+    const style = { ...TEXT.tryNumber, fill: done || i === st.cur ? WHITE : "#A1A1A6", anchor: "middle" };
+    out.push(svgText(x, STRIP.top + STRIP.numberDrop, String(i + 1), style));
+  });
+  return out;
+}
+
+// The scale of the range bar: tile count -> x.
+function stripScale(st, W, H) {
+  const x0 = STRIP.side;
+  const x1 = W - STRIP.side;
+  const [L, U] = st.range || [0, 0];
+  const X = (v) => (U > L ? x0 + ((v - L) / (U - L)) * (x1 - x0) : (x0 + x1) / 2);
+  return { x0, x1, yb: H - STRIP.barFromBottom, L, U, X, W, H };
+}
+
+// The range bar, and the part of it that the try keeps (it grows in when the result is shown).
+function stripRange(st, step, scale) {
+  const { x0, x1, yb, X } = scale;
+  const top = yb - STRIP.barHeight / 2;
+  const h = STRIP.barHeight;
+  const out = [`<rect x="${x0}" y="${top}" width="${x1 - x0}" height="${h}" rx="${h / 2}" fill="${TRACK}"/>`];
+  if (!st.next || !resultShown()) return out;
+  const k = easeOut(clamp((state.p - revealAt(step)) / (1 - revealAt(step) + EPS)));
+  const a = X(st.next[0]);
+  const b = X(Math.max(st.next[0], st.next[1]));
+  const lowersU = st.kind === "fits" || st.kind === "noproof"; // the kept part is left of the dot
+  const left = lowersU ? lerp(b, a, k) : a; // it grows away from the dot
+  const right = lowersU ? b : lerp(a, b, k);
+  const width = Math.max(h, right - left).toFixed(1);
+  out.push(`<rect x="${left.toFixed(1)}" y="${top}" width="${width}" height="${h}" rx="${h / 2}" fill="${KEPT}"/>`);
+  return out;
+}
+
+// The dot of T on the range bar and its label.
+function stripTry(st, scale) {
+  const { yb, L, U, X, W } = scale;
+  const color = resultShown() ? RESULT_COLOR[st.kind] || INK : INK;
+  const x = X(clamp(st.T, L, U));
+  const radius = (STRIP.dotRadius * easeBack(clamp(state.p / STRIP.appear))).toFixed(2);
+  const label = (st.compare ? "Long's plan at T = " : "T = ") + fmt(st.T);
+  const anchor = x < STRIP.labelEdge ? "start" : x > W - STRIP.labelEdge ? "end" : "middle";
+  return [
+    `<circle cx="${x.toFixed(1)}" cy="${yb}" r="${radius}" fill="${WHITE}" stroke="${color}" stroke-width="3"/>`,
+    svgText(x, yb - STRIP.labelRise, label, { ...TEXT.tryLabel, fill: color, anchor }),
+  ];
+}
+
+// The labels L and U at the two ends of the range bar.
+function stripEnds(scale) {
+  const { x0, x1, L, U, H } = scale;
+  const y = H - STRIP.textFromBottom;
+  const value = (v) => `<tspan style="font-weight:650;fill:${INK}">${fmt(v)}</tspan>`;
+  return [
+    svgText(x0, y, `L ${value(L)}`, { ...TEXT.axis, anchor: "start" }),
+    svgText(x1, y, `U ${value(U)}`, { ...TEXT.axis, anchor: "end" }),
+  ];
+}
+
+// Draw the strip: the tries of this phase and the range [L, U] of the step on screen.
+function renderStrip() {
+  const svg = $("tstrip");
+  const box = $("tstripBox");
+  const W = box.clientWidth;
+  const H = box.clientHeight;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const c = circuit();
+  if (!c.phases.length) {
+    svg.innerHTML = "";
+    return;
+  }
+  const step = state.steps[state.step];
+  const phase = c.phases[step.pi];
+  const st = stripState(phase, step);
+  const scale = stripScale(st, W, H);
+  const out = [...stripCircles(phase, st, W), ...stripRange(st, step, scale)];
+  if (st.T !== null) out.push(...stripTry(st, scale));
+  out.push(...stripEnds(scale));
+  svg.innerHTML = out.join("");
+}
+
+// A message in the middle of the chart, for steps without a repair.
+function chartMessage(svg, W, H, big, small) {
+  const MESSAGE_ABOVE = 6;
+  const SMALL_BELOW = 22;
+  svg.innerHTML =
+    svgText(W / 2, H / 2 - MESSAGE_ABOVE, big, TEXT.messageBig) +
+    (small ? svgText(W / 2, H / 2 + SMALL_BELOW, small, TEXT.messageSmall) : "");
+}
+
+// log10(1 + v): a log scale on which 0 stays 0.
+const symlog = (v) => Math.log10(1 + Math.max(0, v));
+
+// Layout of the repair chart (px) and when its lines are drawn (shares of the step).
+const DESCENT = {
+  left: 44,
+  right: 18,
+  top: 12,
+  bottom: 30,
+  tickGap: 10, // y tick labels left of the chart
+  tickBaseline: 4.5,
+  fitsDx: 8, // the "fits" label on the 0 line
+  fitsDy: 7,
+  xLabelFromBottom: 8,
+  tickStep: 10, // y ticks: 0, 1, 10, 100, ...
+  dotsUpTo: 40, // a line with at most this many changes gets a dot per change
+  kickRise: 13, // the kick mark above the line
+  kickLabelDx: 8,
+  kickLabelRise: 15,
+  drawFrom: 0.04,
+  drawTo: 0.82,
+};
+
+// Set the title, axis text and legend of the repair chart (only where they changed).
+function setDescentHead(title, axis, legend) {
+  if ($("descentTitle").innerHTML !== title) $("descentTitle").innerHTML = title;
+  if ($("descentAxis").textContent !== axis) $("descentAxis").textContent = axis;
+  if ($("descentLegend").innerHTML !== legend) $("descentLegend").innerHTML = legend;
+}
+
+// Title of the repair chart for a try or a comparison.
+function descentTitle(step, item) {
+  if (step.kind === "compare") return `Long search's plan at T = <b>${fmt(item.T)}</b>`;
+  return `Repair at T = <b>${fmt(item.T)}</b>`;
+}
+
+// Steps without a repair chart get a message instead. Returns true if it drew one.
+function renderDescentMessage(step, svg, W, H) {
+  const c = circuit();
+  if (!c.phases.length || step.kind === "answer") {
+    const f = c.final;
+    setDescentHead("Answer", "", "");
+    const proven = c.bound >= f.tiles ? "Proven smallest (L = U)" : `Lower bound ${fmt(c.bound)}`;
+    chartMessage(svg, W, H, `${fmt(f.tiles)} tiles`, proven);
+    return true;
+  }
+  const phase = c.phases[step.pi];
+  if (step.kind === "start") {
+    const [L, U] = phase.range;
+    setDescentHead(`${PHASE_NAME[phase.name] || phase.name}: range from the price search`, "", "");
+    if (L >= U) chartMessage(svg, W, H, `L = U = ${fmt(L)}`, "Nothing to try");
+    else chartMessage(svg, W, H, `L = ${fmt(L)}   U = ${fmt(U)}`, "Each try repairs a plan to fit its T");
+    return true;
+  }
+  const item = itemOf(step);
+  if (item.result === "impossible") {
+    const pr = item.proof || { cheapest: 0, allowed: 0 };
+    setDescentHead(`Proof at T = <b>${fmt(item.T)}</b>`, "", "");
+    const why = `Cheapest choice ${fmt1(pr.cheapest)} > allowed ${fmt1(pr.allowed)}, no repair needed`;
+    chartMessage(svg, W, H, "Proven impossible", why);
+    return true;
+  }
+  if (repairsOf(step)) return false;
+  setDescentHead(descentTitle(step, item), "", "");
+  chartMessage(svg, W, H, "No repair steps in this trace", "Make it again with: make trace");
+  return true;
+}
+
+// Scales of the repair chart: x = changes made, y = overflow above T on a log scale (0 stays 0).
+function descentScales(reps, W, H) {
+  const d = DESCENT;
+  const maxV = Math.max(1, ...reps.map((r) => Math.max(...r.path)));
+  const maxN = Math.max(1, ...reps.map((r) => r.path.length - 1));
+  const ticks = [0];
+  for (let t = 1; ; t *= d.tickStep) {
+    ticks.push(t);
+    if (t >= maxV) break;
+  }
+  const top = symlog(ticks[ticks.length - 1]);
+  const X = (i) => d.left + (i / maxN) * (W - d.left - d.right);
+  const Y = (v) => d.top + (1 - symlog(v) / top) * (H - d.top - d.bottom);
+  return { X, Y, ticks, maxN, W, H };
+}
+
+// Grid lines, tick labels and the "fits" line of the repair chart.
+function descentAxes(scale) {
+  const d = DESCENT;
+  const { X, Y, ticks, maxN, W, H } = scale;
+  const out = [];
+  ticks.forEach((t) => {
+    const y = Y(t).toFixed(1);
+    const grid = `<line x1="${d.left}" y1="${y}" x2="${W - d.right}" y2="${y}" stroke="#F0F0F2" stroke-width="1"/>`;
+    if (t > 0) out.push(grid);
+    out.push(svgText(d.left - d.tickGap, Y(t) + d.tickBaseline, fmt(t), { ...TEXT.axis, anchor: "end" }));
+  });
+  const y0 = Y(0);
+  out.push(`<line x1="${d.left}" y1="${y0}" x2="${W - d.right}" y2="${y0}" stroke="${FIT}" stroke-width="1.5"/>`);
+  out.push(svgText(d.left + d.fitsDx, y0 - d.fitsDy, "fits", { ...TEXT.mark, fill: FIT, anchor: "start" }));
+  const xt = maxN >= 4 ? [0, Math.round(maxN / 2), maxN] : maxN >= 1 ? [0, maxN] : [0];
+  xt.forEach((t, i) => {
+    const anchor = i === 0 ? "start" : i === xt.length - 1 ? "end" : "middle";
+    out.push(svgText(X(t), H - d.xLabelFromBottom, fmt(t), { ...TEXT.axis, anchor }));
+  });
+  return out;
+}
+
+// The points of one repair line up to `upto` changes (the last point may be part of the way).
+function repairPoints(path, upto, scale) {
+  const { X, Y } = scale;
+  const whole = Math.floor(upto);
+  const pts = [];
+  for (let i = 0; i <= whole; i++) pts.push([X(i), Y(path[i])]);
+  if (upto > whole && whole < path.length - 1) {
+    const f = upto - whole;
+    pts.push([lerp(X(whole), X(whole + 1), f), lerp(Y(path[whole]), Y(path[whole + 1]), f)]);
+  }
+  return pts;
+}
+
+// The kick marks of one repair line, up to change `whole`; the first one is labelled.
+function drawKicks(r, whole, scale, out) {
+  const d = DESCENT;
+  r.kicks.forEach((i, n) => {
+    if (i > whole) return;
+    const x = scale.X(i);
+    const y = scale.Y(r.path[i]);
+    out.push(`<path d="M${x.toFixed(1)},${(y - d.kickRise).toFixed(1)} l-5,-8 h10 z" fill="${KICK}"/>`);
+    if (n === 0) out.push(svgText(x + d.kickLabelDx, y - d.kickLabelRise, "kick", { ...TEXT.mark, fill: KICK }));
+  });
+}
+
+// The legend text of a finished repair: fits, or where it got stuck.
+function repairVerdict(r) {
+  const last = r.path.length - 1;
+  const changes = `${fmt(last)} change${last === 1 ? "" : "s"}`;
+  if (r.reached) return `<b style="color:${FIT}">fits</b> after ${changes}`;
+  const kicks = r.failed_kicks ? ` · ${fmt(r.failed_kicks)} kick${r.failed_kicks === 1 ? "" : "s"} tried` : "";
+  return `<b style="color:${STUCK}">stuck at ${num1(r.path[last])}</b> after ${changes}${kicks}`;
+}
+
+// Draw one repair line, drawn a fraction `k` of the way. Returns its legend item.
+function drawRepair(r, k, scale, out) {
+  const sv = startOf(r);
+  const last = r.path.length - 1;
+  const whole = Math.floor(k * last);
+  const pts = repairPoints(r.path, k * last, scale);
+  const points = pts.map((q) => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ");
+  const line = `fill="none" stroke="${sv.color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"`;
+  out.push(`<polyline points="${points}" ${line}/>`);
+  for (let i = 0; last <= DESCENT.dotsUpTo && i <= whole; i++) {
+    const at = `cx="${scale.X(i).toFixed(1)}" cy="${scale.Y(r.path[i]).toFixed(1)}"`;
+    out.push(`<circle ${at} r="2.4" fill="${sv.color}"/>`);
+  }
+  drawKicks(r, whole, scale, out);
+  const [hx, hy] = pts[pts.length - 1].map((v) => v.toFixed(1));
+  const swatch = `<i style="background:${sv.color}"></i>`;
+  if (k < 1) {
+    out.push(`<circle cx="${hx}" cy="${hy}" r="5.5" fill="${sv.color}" stroke="${WHITE}" stroke-width="2"/>`);
+    return `<span>${swatch}${sv.name}</span>`;
+  }
+  const endColor = r.reached ? FIT : STUCK;
+  out.push(`<circle cx="${hx}" cy="${hy}" r="6" fill="${endColor}" stroke="${WHITE}" stroke-width="2"/>`);
+  return `<span>${swatch}${sv.name}: ${repairVerdict(r)}</span>`;
+}
+
+// Draw the repair lines one after the other while the step plays. Returns the legend items.
+function drawRepairs(reps, scale, out) {
+  const d = DESCENT;
+  const total = reps.reduce((n, r) => n + Math.max(1, r.path.length - 1), 0);
+  let at = d.drawFrom;
+  const legendItems = [];
+  reps.forEach((r) => {
+    const share = ((d.drawTo - d.drawFrom) * Math.max(1, r.path.length - 1)) / total;
+    const s0 = at;
+    const s1 = at + share;
+    at = s1;
+    if (state.p < s0) return;
+    const k = state.p >= 1 ? 1 : easeInOut(clamp((state.p - s0) / (s1 - s0)));
+    legendItems.push(drawRepair(r, k, scale, out));
+  });
+  return legendItems;
+}
+
+// Draw the repair chart of the step on screen (or its message).
+function renderDescent() {
+  const svg = $("descent");
+  const stage = $("stage");
+  const W = stage.clientWidth;
+  const H = stage.clientHeight;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const step = state.steps[state.step];
+  if (renderDescentMessage(step, svg, W, H)) return;
+  const reps = repairsOf(step);
+  const scale = descentScales(reps, W, H);
+  const out = descentAxes(scale);
+  const legendItems = drawRepairs(reps, scale, out);
+  setDescentHead(descentTitle(step, itemOf(step)), "overflow above T (log) · changes →", legendItems.join(""));
+  svg.innerHTML = out.join("");
+}
+
+// ======================================================================
+// Status line, phase control
+// ======================================================================
+
+// A tile need and the chip's tiles in the resource's own units (logic tiles or blocks).
+function units(r, needTiles, T) {
+  if (r.kind === "logic") return { need: Math.round(needTiles), cap: T };
+  if (r.kind === "lutram") {
+    return { need: Math.round((needTiles * r.b) / (r.a + r.b)), cap: Math.floor(((T + 1) * r.b - 1) / (r.a + r.b)) };
+  }
+  return { need: Math.round((needTiles * r.b) / r.a), cap: Math.floor((T * r.b) / r.a) };
+}
+
+// The resource that passes the chip the most, in its own units (null if none passes).
+function overflowOf(needs, T) {
+  let best = null;
+  for (const r of RES) {
+    const need = needs[r.idx];
+    if (need === undefined || need <= T + EPS) continue;
+    if (!best || need / T > best.ratio) best = { r, ratio: need / T, need };
+  }
+  if (!best) return null;
+  const u = units(best.r, best.need, T);
+  return { name: resName(best.r), need: u.need, cap: u.cap };
+}
+
+// Status of the answer step.
+function answerStatus(c) {
+  const f = c.final;
+  const tail = c.bound >= f.tiles ? "proven smallest" : `lower bound ${bold(fmt(c.bound))}`;
+  return { color: INK, html: `Answer: ${bold(fmt(f.tiles))} tiles · ${tail}` };
+}
+
+// Status of the start of a phase.
+function startStatus(phase) {
+  const [L, U] = phase.range;
+  if (L >= U) return { color: INK, html: `Nothing to try: L = U = ${bold(fmt(L))}` };
+  return { color: INK, html: `Start: L = ${bold(fmt(L))}, U = ${bold(fmt(U))}` };
+}
+
+// Status of the comparison step (the long search's best plan at the short search's answer).
+function compareStatus(c, phase) {
+  const cmp = phase.compare;
+  const T = bold(fmt(cmp.T));
+  if (!resultShown()) return { color: INK, html: `Repairing the long search's best plan at T = ${T}…` };
+  const long = c.phases.find((x) => x.name === "long_search");
+  if (cmp.result === "fits") {
+    const passed = long ? `; the long search never tried it (L was already ${bold(fmt(long.end[0]))})` : "";
+    return { color: RESULT_COLOR.fits, html: `Long search's best plan fits T = ${T}${passed}` };
+  }
+  const r = (cmp.repairs || [])[0];
+  const left = r ? ` (stuck at ${num1(r.path[r.path.length - 1])})` : "";
+  const html = `Long search's best plan does not fit T = ${T}${left}; the short search's start does`;
+  return { color: RESULT_COLOR.nofit, html };
+}
+
+// Status of one try.
+function probeStatus(phase, probe) {
+  const T = bold(fmt(probe.T));
+  if (!resultShown()) {
+    const html = probe.result === "impossible" ? `Proving T = ${T} impossible…` : `Repairing a plan to fit T = ${T}…`;
+    return { color: INK, html };
+  }
+  const kind = kindOf(phase, probe);
+  const color = RESULT_COLOR[kind];
+  const newL = `  →  L = ${bold(fmt(probe.next[0]))}`;
+  const newU = `  →  U = ${bold(fmt(probe.next[1]))}`;
+  if (kind === "noproof") return { color, html: `T = ${T} not proven${newU}` };
+  if (kind === "fits") return { color, html: `T = ${T} fits${newU}` };
+  if (kind === "impossible") {
+    const pr = probe.proof || { cheapest: 0, allowed: 0 };
+    return { color, html: `T = ${T} impossible (${fmt1(pr.cheapest)} > ${fmt1(pr.allowed)})${newL}` };
+  }
+  const over = probe.needs ? overflowOf(probe.needs, probe.T) : null;
+  const why = over ? ` (${over.name} ${fmt(over.need)} > ${fmt(over.cap)})` : "";
+  const stuck = probe.repairs ? "repair stuck" : "does not fit";
+  return { color, html: `T = ${T} ${stuck}${why}${newL}` };
+}
+
+// The status line of the step on screen: its colour and text.
+function statusFor() {
+  const c = circuit();
+  const step = state.steps[state.step];
+  if (!c.phases.length || step.kind === "answer") return answerStatus(c);
+  const phase = c.phases[step.pi];
+  if (step.kind === "start") return startStatus(phase);
+  if (step.kind === "compare") return compareStatus(c, phase);
+  return probeStatus(phase, phase.probes[step.j]);
+}
+
+let lastStatus = "";
+// Show the status line (the text only where it changed).
+function renderStatus() {
+  const s = statusFor();
+  if (s.html !== lastStatus) {
+    $("statusText").innerHTML = s.html;
+    lastStatus = s.html;
+  }
+  $("statusDot").style.background = s.color;
+}
+
+// The phase buttons above the strip: done phases ticked, the phase on screen on.
+function renderPhaseChips() {
+  const c = circuit();
+  const step = state.steps[state.step];
+  const items = c.phases.map((ph, i) => ({ name: PHASE_NAME[ph.name] || ph.name, empty: !ph.probes.length, pi: i }));
+  items.push({ name: "Answer", empty: false, pi: "answer" });
+  const active = step.kind === "answer" ? items.length - 1 : step.pi;
+  const chip = (it, i) => {
+    const cls = [i === active ? "on" : i < active ? "done" : "", it.empty ? "empty" : ""].join(" ");
+    const doneMark = i < active ? '<span class="mark">✓</span>' : "";
+    return `<button class="${cls}" data-jump="${it.pi}">${doneMark}${it.name}</button>`;
+  };
+  $("phaseChips").innerHTML = items.map(chip).join("");
+}
+
+// Move the slider to the step on screen.
+function renderDock() {
+  const scrub = $("scrub");
+  scrub.value = String(state.step);
+  scrub.style.setProperty("--fillp", (state.step / Math.max(1, state.steps.length - 1)) * 100 + "%");
+}
+
+// Marks under the slider at the start of every phase and at the comparison.
+function renderTicks() {
+  const last = Math.max(1, state.steps.length - 1);
+  const thumb = 18; // keep the marks under the slider's thumb path
+  const mark = (s, i) =>
+    s.kind !== "probe" && i > 0 && i < last
+      ? `<span style="left:calc(${thumb / 2}px + (100% - ${thumb}px) * ${i / last})"></span>`
+      : "";
+  $("ticks").innerHTML = state.steps.map(mark).join("");
+}
+
+// ======================================================================
+// Fit check card
+// ======================================================================
+const SCALE = 1.18; // the tracks show 0 .. 118 %
+const MIN_OVER_WIDTH = 1.2; // % of the track; a tiny overflow is still visible
+
+// One bar: what a resource needs against what the chip has.
+// `row` holds name, color, ratio (need / cap), need and cap (as text), and over (true past 100%).
+function barRow(row) {
+  const within = (Math.min(row.ratio, 1) / SCALE) * 100;
+  const overW = row.ratio > 1 ? Math.max(((Math.min(row.ratio, SCALE) - 1) / SCALE) * 100, MIN_OVER_WIDTH) : 0;
+  return `<div class="res-row">
+    <div class="res-name"><i style="background:${row.color}"></i>${row.name}</div>
+    <div class="res-num${row.over ? " over" : ""}">${row.need} <span>/ ${row.cap}</span></div>
+    <div class="track"><div class="fillbar" style="width:${within}%;background:${row.color}"></div>
+      ${overW ? `<div class="overbar" style="left:${100 / SCALE}%;width:${overW}%"></div>` : ""}
+      <div class="line100" style="left:calc(${100 / SCALE}% - 1px)"></div></div>
+  </div>`;
+}
+
+// Bars for the tile needs of a plan (one per resource) on a chip of T tiles.
+function needRows(needs, T) {
+  return RES.map((r) => {
+    const u = units(r, needs[r.idx], T);
+    const ratio = needs[r.idx] / T;
+    const over = u.need > u.cap;
+    return barRow({ name: resName(r), color: r.color, ratio, need: fmt(u.need), cap: fmt(u.cap), over });
+  }).join("");
+}
+
+// Bars for the final chip of a circuit.
+function finalRows(c) {
+  return c.final.usage
+    .map((u) => {
+      const r = resById(u.id);
+      const ratio = u.cap > 0 ? u.used / u.cap : u.used > 0 ? SCALE : 0;
+      const over = u.used > u.cap;
+      return barRow({ name: resName(r), color: r.color, ratio, need: fmt(u.used), cap: fmt(u.cap), over });
+    })
+    .join("");
+}
+
+// The bar of a proof: the cheapest choice against what the chip allows.
+function proofRow(pr) {
+  const ratio = pr.cheapest / pr.allowed;
+  const color = RESULT_COLOR.impossible;
+  const over = pr.cheapest > pr.allowed;
+  return barRow({ name: "Cheapest choice", color, ratio, need: fmt1(pr.cheapest), cap: fmt1(pr.allowed), over });
+}
+
+// The bars at the start of a phase: the plan the price search ends with, if known.
+function startRows(c, phase) {
+  const U = phase.range[1];
+  if (phase.start_needs) return needRows(phase.start_needs, U);
+  if (U === c.final.tiles) return finalRows(c);
+  return `<div class="range-big">${fmt(phase.range[0])} – ${fmt(U)}</div>`;
+}
+
+const DIM_OPACITY = 0.35;
+let lastCheckKey = "";
+// Fill the fit check card for the step on screen (only when the step or its result changed, or `force`).
+function renderCheck(force) {
+  const c = circuit();
+  const step = state.steps[state.step];
+  const resultIn = resultShown();
+  const key = `${state.ci}|${state.step}|${resultIn}`;
+  if (key === lastCheckKey && !force) return;
+  lastCheckKey = key;
+  const body = $("checkBody");
+  body.style.opacity = 1;
+  if (!c.phases.length || step.kind === "answer") {
+    body.innerHTML = finalRows(c);
+    return;
+  }
+  const phase = c.phases[step.pi];
+  if (step.kind === "start") {
+    body.innerHTML = startRows(c, phase);
+    return;
+  }
+  const probe = itemOf(step);
+  if (probe.result === "impossible") {
+    body.innerHTML = probe.proof ? proofRow(probe.proof) : "";
+    return;
+  }
+  body.style.opacity = resultIn ? 1 : DIM_OPACITY; // dim until the result is shown
+  body.innerHTML = probe.needs ? needRows(probe.needs, probe.T) : "";
+}
+
+// ======================================================================
+// Result card
+// ======================================================================
+
+// A ring gauge: `fraction` of the circle in `color`, with the percentage in the middle.
+function ring(fraction, color) {
+  const r = 31;
+  const len = 2 * Math.PI * r;
+  const f = clamp(fraction);
+  const percent = Math.round(fraction * 100);
+  return `<svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="${r}" fill="none" stroke="#F1F1F3" stroke-width="6"/>
+    <circle cx="40" cy="40" r="${r}" fill="none" stroke="${color}" stroke-width="6" stroke-linecap="round"
+      stroke-dasharray="${(len * f).toFixed(1)} ${len.toFixed(1)}" transform="rotate(-90 40 40)"/>
+    <text x="40" y="45.5" text-anchor="middle" style="font:600 16px var(--font);fill:#1D1D1F">${percent}%</text></svg>`;
+}
+
+// Tiles, area, limiting resource and whether the result is proven smallest.
+function resultHead(c) {
+  const f = c.final;
+  const lim = resById(f.limiting);
+  const proven =
+    c.bound >= f.tiles
+      ? `<span class="pill ok">✓ Proven smallest</span>`
+      : `<span class="pill gap">Lower bound ${fmt(c.bound)}</span>`;
+  const limit = `<span class="pill"><i style="background:${lim.color}"></i>Limit <b>${resName(lim)}</b></span>`;
+  const area = `<span class="pill">Area <b>${areaText(f.area)}</b></span>`;
+  return `<div class="big"><span class="n">${fmt(f.tiles)}</span><span class="u">tiles</span></div>
+    <div class="pills" style="margin-top:10px">${area}${limit}${proven}</div>`;
+}
+
+// One ring per resource: how much of it the final chip uses.
+function resultGauges(f) {
+  const gauge = (u) => {
+    const r = resById(u.id);
+    const name = resName(r).replace(" BRAM", "");
+    return `<div class="gauge">${ring(u.cap > 0 ? u.used / u.cap : 0, r.color)}<div class="gname">${name}</div></div>`;
+  };
+  return `<div class="gauges">${f.usage.map(gauge).join("")}</div>`;
+}
+
+// Text and colour of one way to build a RAM ("split", "t2", "t2_stack", ...).
+function kindLabel(k) {
+  if (k === "split") return { text: "Split", color: STUCK };
+  const m = k.match(/^t(\d+)(_stack)?$/);
+  const n = Number(m[1]);
+  const name = DATA.types[n - 1].name;
+  const color = (RES.find((r) => r.type === n) || {}).color || "#999";
+  return { text: m[2] ? `${name} stack` : name, color };
+}
+
+// How the logical RAMs are built, most common first, and the shared groups.
+function resultKinds(f) {
+  const pill = ([k, v]) => {
+    const kl = kindLabel(k);
+    return `<span class="pill"><i style="background:${kl.color}"></i>${kl.text} <b>${fmt(v)}</b></span>`;
+  };
+  const kinds = Object.entries(f.kinds)
+    .sort((a, b) => b[1] - a[1])
+    .map(pill)
+    .join("");
+  const shared = `<span class="pill"><i style="background:#8E8A9E"></i>Shared <b>${fmt(f.shared)}</b></span>`;
+  return kinds + (f.shared ? shared : "");
+}
+
+// Fill the result card of the circuit on screen.
+function renderResult() {
+  const c = circuit();
+  const f = c.final;
+  const kinds = `<div class="pills"><span class="pills-label">Built as</span>${resultKinds(f)}</div>`;
+  $("resultBody").innerHTML = `<div>${resultHead(c)}</div>` + resultGauges(f) + kinds;
+}
+
+// ======================================================================
+// Price card
+// ======================================================================
+const PRICE_CHART = { width: 380, height: 140, padShare: 0.08, minPad: 10, margin: 4, growShare: 0.9, flatSlack: 1e-6 };
+
+// The phase whose price search the card shows: the short search while it is on screen, else the long search.
+function pricePhase() {
+  const c = circuit();
+  if (!c.phases.length) return null;
+  const ph = c.phases[state.steps[state.step].pi];
+  if (ph.name === "short_search") return ph;
+  return c.phases.find((x) => x.name === "long_search") || ph;
+}
+
+// The bound so far (L) and the best plan so far (U), round by round.
+function priceSeries(ph) {
+  let lo = ph.one_bound === null ? -Infinity : ph.one_bound;
+  let hi = ph.one_tiles === null ? Infinity : ph.one_tiles;
+  const Ls = [];
+  const Us = [];
+  for (let i = 0; i < ph.bound.length; i++) {
+    lo = Math.max(lo, ph.bound[i]);
+    hi = Math.min(hi, ph.tiles[i]);
+    Ls.push(lo);
+    Us.push(hi);
+  }
+  return { Ls, Us };
+}
+
+// True if the price search alone already gives L = U (there is nothing to draw).
+function priceIsFlat(ph) {
+  const flat = ph.one_bound !== null && ph.one_bound >= ph.range[1] - PRICE_CHART.flatSlack;
+  return !ph.bound.length || flat;
+}
+
+// Draw L and U round by round, and the final answer. `animate`: the lines grow while the phase starts.
+function drawPriceChart(ph, animate, answer) {
+  const box = $("sparkBox");
+  const W = box.clientWidth || PRICE_CHART.width;
+  const H = box.clientHeight || PRICE_CHART.height;
+  const m = PRICE_CHART.margin;
+  $("spark").setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const n = ph.bound.length;
+  const { Ls, Us } = priceSeries(ph);
+  let ymin = Ls[0];
+  let ymax = Math.max(Us[0], answer);
+  const pad = (ymax - ymin) * PRICE_CHART.padShare || PRICE_CHART.minPad;
+  ymin -= pad;
+  ymax += pad;
+  const X = (i) => m + (n === 1 ? 0 : i / (n - 1)) * (W - m - m);
+  const Y = (v) => m + (1 - (v - ymin) / (ymax - ymin)) * (H - m - m);
+  const upto = animate ? Math.max(1, Math.round(n * easeInOut(clamp(state.p / PRICE_CHART.growShare)))) : n;
+  const pts = (arr) => arr.slice(0, upto).map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
+  const lPts = pts(Ls);
+  const uPts = pts(Us);
+  const band = `${lPts.join(" ")} ${uPts.slice().reverse().join(" ")}`;
+  const ya = Y(answer);
+  const round = `stroke-linejoin="round" stroke-linecap="round"`;
+  const dash = `stroke-dasharray="5 5" stroke-linecap="round"`;
+  $("spark").innerHTML = `<polygon points="${band}" fill="#000" fill-opacity=".03"/>
+    <polyline points="${uPts.join(" ")}" fill="none" stroke="#C7C7CC" stroke-width="2" ${round}/>
+    <line x1="${m}" y1="${ya}" x2="${W - m}" y2="${ya}" stroke="${KICK}" stroke-width="1.5" ${dash}/>
+    <polyline points="${lPts.join(" ")}" fill="none" stroke="${INK}" stroke-width="2" ${round}/>`;
+}
+
+// The legend under the price chart: L, U and the answer.
+function priceLegend(ph, answer) {
+  return (
+    `<span><i style="background:${INK}"></i>L <b>${fmt(ph.range[0])}</b></span>` +
+    `<span><i style="background:#C7C7CC"></i>U <b>${fmt(ph.range[1])}</b></span>` +
+    `<span><i style="background:${KICK}"></i>Answer <b>${fmt(answer)}</b></span>`
+  );
+}
+
+let lastPriceKey = "";
+// Fill the price card (only when the circuit or phase changed, while it animates, or `force`).
+function renderPrice(force) {
+  const c = circuit();
+  const ph = pricePhase();
+  const step = state.steps[state.step];
+  const animate = !!ph && step.kind === "start" && c.phases[step.pi] === ph && state.p < 1;
+  const key = `${state.ci}|${ph ? ph.name : ""}`;
+  if (!animate && key === lastPriceKey && !force) return;
+  lastPriceKey = animate ? "" : key;
+  const box = $("sparkBox");
+  const flatBox = $("priceFlat");
+  if (!ph || priceIsFlat(ph)) {
+    box.style.display = "none";
+    flatBox.hidden = !ph;
+    if (ph) flatBox.textContent = `L = U = ${fmt(ph.range[1])}`;
+    $("priceLegend").innerHTML = "";
+    return;
+  }
+  flatBox.hidden = true;
+  box.style.display = "block";
+  drawPriceChart(ph, animate, c.final.tiles);
+  $("priceLegend").innerHTML = priceLegend(ph, c.final.tiles);
+}
+
+// ======================================================================
+// Overview
+// ======================================================================
+const BAR = { minHeight: 10, range: 90 }; // bar heights in % of the card: 10 .. 100
+
+// One bar per circuit (height = log of the area), and the geometric mean.
+function renderOverview() {
+  const logs = CIRCUITS.map((c) => Math.log(c.final.area));
+  const lo = Math.min(...logs);
+  const hi = Math.max(...logs);
+  const bar = (c, i) => {
+    const h = BAR.minHeight + (BAR.range * (Math.log(c.final.area) - lo)) / (hi - lo || 1);
+    return `<div class="bar${i === state.ci ? " sel" : ""}" data-i="${i}" style="height:${h}%"></div>`;
+  };
+  $("overviewBars").innerHTML = CIRCUITS.map(bar).join("");
+  $("geomean").innerHTML = `Geomean <b>${areaText(DATA.geomean)}</b>`;
+}
+
+// Mark the bar of the circuit on screen.
+const updateOverviewSelection = () =>
+  document.querySelectorAll(".bar").forEach((el) => el.classList.toggle("sel", Number(el.dataset.i) === state.ci));
+
+// ======================================================================
+// Controls
+// ======================================================================
+const ICON = {
+  play:
+    '<svg width="18" height="18" viewBox="0 0 20 20"><path d="M6.5 3.8v12.4c0 .7.8 1.1 1.4.7l9.4-6.2' +
+    'c.5-.3.5-1.1 0-1.4L7.9 3.1c-.6-.4-1.4 0-1.4.7z" fill="currentColor"/></svg>',
+  pause:
+    '<svg width="18" height="18" viewBox="0 0 20 20"><rect x="4.5" y="3.5" width="4" height="13" rx="1.4" ' +
+    'fill="currentColor"/><rect x="11.5" y="3.5" width="4" height="13" rx="1.4" fill="currentColor"/></svg>',
+  back:
+    '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M10.5 3L5.5 8l5 5" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  fwd:
+    '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M5.5 3l5 5-5 5" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  restart:
+    '<svg width="16" height="16" viewBox="0 0 16 16"><path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5" fill="none" ' +
+    'stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3 2.2v3h3" fill="none" ' +
+    'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+
+// Start or stop playing. Playing from the end of the last step starts the circuit again.
+function setPlaying(on) {
+  state.playing = on;
+  $("playBtn").innerHTML = on ? ICON.pause : ICON.play;
+  $("playBtn").setAttribute("aria-label", on ? "pause" : "play");
+  if (on && state.step === state.steps.length - 1 && state.p >= 1) goTo(0, true);
+  kick();
+}
+
+// Go to step `index` of the circuit; `animate` plays the step from its start.
+function goTo(index, animate) {
+  state.step = clamp(index, 0, state.steps.length - 1);
+  state.p = animate ? 0 : 1;
+  state.hold = 0;
+  renderPhaseChips();
+  renderDock();
+  renderFrame(true);
+  kick();
+}
+
+// Open circuit `i` (counted round). `keepPlaying`: do not stop the player.
+function selectCircuit(i, keepPlaying) {
+  state.ci = (i + CIRCUITS.length) % CIRCUITS.length;
+  state.steps = buildSteps(circuit());
+  const c = circuit();
+  $("circuitSelect").value = String(state.ci);
+  $("scrub").max = String(state.steps.length - 1);
+  renderTicks();
+  updateOverviewSelection();
+  renderResult();
+  lastCheckKey = "";
+  lastPriceKey = "";
+  goTo(0, true);
+  if (!keepPlaying) setPlaying(false);
+  try {
+    history.replaceState(null, "", "#c=" + c.id);
+  } catch {
+    // not allowed for this page (some browsers on file:// pages)
+  }
+}
+
+// Draw everything that depends on the step on screen.
+function renderFrame(force) {
+  renderStrip();
+  renderDescent();
+  renderStatus();
+  renderCheck(force);
+  renderPrice(force);
+}
+
+// ======================================================================
+// Animation loop
+// ======================================================================
+const MAX_FRAME_MS = 64; // a slow frame moves the animation at most this far
+let running = false;
+
+// Start the animation loop if it is not running.
+function kick() {
+  if (running) return;
+  running = true;
+  state.last = performance.now();
+  requestAnimationFrame(tick);
+}
+
+// After the hold at the end of a step: the next step, the next circuit, or stop at the very end.
+function advance() {
+  const atEnd = state.step === state.steps.length - 1;
+  if (!atEnd) goTo(state.step + 1, true);
+  else if (state.ci < CIRCUITS.length - 1) selectCircuit(state.ci + 1, true);
+  else setPlaying(false);
+}
+
+// One animation frame: play the step on screen, or hold and then move on while playing.
+function tick(now) {
+  const dt = Math.min(MAX_FRAME_MS, now - state.last);
+  state.last = now;
+  const step = state.steps[state.step];
+  let busy = false;
+  if (state.p < 1) {
+    state.p = Math.min(1, state.p + (dt * state.speed) / stepDuration(step));
+    renderFrame(false);
+    busy = true;
+  } else if (state.playing) {
+    state.hold += dt * state.speed;
+    const atEnd = state.step === state.steps.length - 1;
+    if (state.hold >= (atEnd ? HOLD_END : HOLD)) advance();
+    busy = true;
+  }
+  if (busy) requestAnimationFrame(tick);
+  else running = false;
+}
+
+// ======================================================================
+// Popovers, tooltip, events
+// ======================================================================
+const POPOVER = { margin: 12, gap: 8 }; // px from the window edges and from the button
+const TIP = { margin: 10, dx: 14, dy: 12 }; // px from the window edges and from the mouse
+
+// Show (or hide again) the help text of an "i" button next to it.
+function showPopover(button) {
+  const pop = $("popover");
+  if (!pop.hidden && pop.dataset.for === button.dataset.info) {
+    pop.hidden = true;
+    return;
+  }
+  pop.innerHTML = INFO[button.dataset.info];
+  pop.dataset.for = button.dataset.info;
+  pop.hidden = false;
+  const r = button.getBoundingClientRect();
+  const w = pop.offsetWidth;
+  const h = pop.offsetHeight;
+  const x = Math.max(POPOVER.margin, Math.min(window.innerWidth - w - POPOVER.margin, r.right - w));
+  let y = r.bottom + POPOVER.gap;
+  if (y + h > window.innerHeight - POPOVER.margin) y = Math.max(POPOVER.margin, r.top - h - POPOVER.gap);
+  pop.style.left = x + "px";
+  pop.style.top = y + "px";
+}
+
+// Show the tooltip of the overview bar under the mouse (or hide it).
+function showBarTip(e) {
+  const tip = $("tip");
+  const bar = e.target.closest(".bar");
+  if (!bar) {
+    tip.hidden = true;
+    return;
+  }
+  const c = CIRCUITS[Number(bar.dataset.i)];
+  const limit = resName(resById(c.final.limiting));
+  tip.innerHTML =
+    `<b>Circuit ${c.id}</b> · ${fmt(c.rams)} RAMs<br>` +
+    `${fmt(c.final.tiles)} tiles · ${areaText(c.final.area)} · limit ${limit}`;
+  tip.hidden = false;
+  const left = Math.min(window.innerWidth - tip.offsetWidth - TIP.margin, e.clientX + TIP.dx);
+  tip.style.left = Math.max(TIP.margin, left) + "px";
+  tip.style.top = Math.max(TIP.margin, e.clientY - tip.offsetHeight - TIP.dy) + "px";
+}
+
+// Go to the start of the phase (or the answer) of a phase button.
+function jumpToPhase(e) {
+  const chip = e.target.closest("[data-jump]");
+  if (!chip) return;
+  const target = chip.dataset.jump;
+  const index =
+    target === "answer"
+      ? state.steps.length - 1
+      : state.steps.findIndex((s) => s.kind === "start" && s.pi === Number(target));
+  if (index < 0) return;
+  setPlaying(false);
+  goTo(index, true);
+}
+
+// The keys of the page: Space play / pause, ← → step, ↑ ↓ circuit, Esc closes the help.
+const KEY_ACTIONS = {
+  " ": () => setPlaying(!state.playing),
+  ArrowRight: () => stepBy(1),
+  ArrowLeft: () => stepBy(-1),
+  ArrowDown: () => selectCircuit(state.ci + 1, false),
+  ArrowUp: () => selectCircuit(state.ci - 1, false),
+  Escape: () => {
+    $("popover").hidden = true;
+  },
+};
+const KEYS_WITHOUT_DEFAULT = [" ", "ArrowDown", "ArrowUp"]; // the browser would scroll
+
+// Stop playing and go one step forward (played) or back (shown at once).
+function stepBy(delta) {
+  setPlaying(false);
+  goTo(state.step + delta, delta > 0);
+}
+
+// One key press (not while the circuit menu or the slider has the focus, except Space).
+function onKey(e) {
+  if (e.target.tagName === "SELECT" || (e.target.tagName === "INPUT" && e.key !== " ")) return;
+  const action = KEY_ACTIONS[e.key];
+  if (!action) return;
+  if (KEYS_WITHOUT_DEFAULT.includes(e.key)) e.preventDefault();
+  action();
+}
+
+// The circuit menu and the buttons next to it.
+function initCircuitPicker() {
+  const select = $("circuitSelect");
+  select.innerHTML = CIRCUITS.map((c, i) => `<option value="${i}">Circuit ${c.id} · ${fmt(c.rams)} RAMs</option>`).join(
+    "",
+  );
+  select.addEventListener("change", () => selectCircuit(Number(select.value), false));
+  $("prevCircuit").addEventListener("click", () => selectCircuit(state.ci - 1, false));
+  $("nextCircuit").addEventListener("click", () => selectCircuit(state.ci + 1, false));
+}
+
+// The player: buttons, slider and speed.
+function initPlayer() {
+  $("playBtn").addEventListener("click", () => setPlaying(!state.playing));
+  $("backBtn").innerHTML = ICON.back;
+  $("fwdBtn").innerHTML = ICON.fwd;
+  $("restartBtn").innerHTML = ICON.restart;
+  $("playBtn").innerHTML = ICON.play;
+  $("backBtn").addEventListener("click", () => stepBy(-1));
+  $("fwdBtn").addEventListener("click", () => stepBy(1));
+  $("restartBtn").addEventListener("click", () => {
+    selectCircuit(0, true);
+    setPlaying(true);
+  });
+  $("scrub").addEventListener("input", (e) => {
+    setPlaying(false);
+    goTo(Number(e.target.value), false);
+  });
+  $("speedBtn").addEventListener("click", () => {
+    state.speed = SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length];
+    $("speedBtn").textContent = `${state.speed}×`;
+  });
+}
+
+// Phase buttons, overview bars, help buttons, keys and window size.
+function initEvents() {
+  $("phaseChips").addEventListener("click", jumpToPhase);
+  $("overviewBars").addEventListener("click", (e) => {
+    const bar = e.target.closest(".bar");
+    if (bar) selectCircuit(Number(bar.dataset.i), false);
+  });
+  $("overviewBars").addEventListener("mousemove", showBarTip);
+  $("overviewBars").addEventListener("mouseleave", () => {
+    $("tip").hidden = true;
+  });
+  document.querySelectorAll(".info-btn").forEach((b) => b.addEventListener("click", (e) => showInfo(e, b)));
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#popover")) $("popover").hidden = true;
+  });
+  document.addEventListener("keydown", onKey);
+  let resizeTimer = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(redrawAll, RESIZE_DELAY_MS);
+  });
+}
+
+// Click on an "i" button: show its help (the click must not reach the page, which would close it).
+function showInfo(e, button) {
+  e.stopPropagation();
+  showPopover(button);
+}
+
+const RESIZE_DELAY_MS = 80; // redraw this long after the window stops changing size
+
+// Draw everything again (after the window changed size).
+function redrawAll() {
+  lastPriceKey = "";
+  renderTicks();
+  renderFrame(true);
+}
+
+// The circuit to open first: the one in the address (#c=<id>), else the one the data names.
+function startCircuit() {
+  let start = CIRCUITS.findIndex((c) => c.id === DATA.start);
+  const hash = location.hash.match(/c=(\d+)/);
+  const fromHash = hash ? CIRCUITS.findIndex((c) => c.id === Number(hash[1])) : -1;
+  if (fromHash >= 0) start = fromHash;
+  return Math.max(0, start);
+}
+
+// Set up the page and open the first circuit.
+function init() {
+  initCircuitPicker();
+  initPlayer();
+  initEvents();
+  state.ci = startCircuit();
+  state.steps = buildSteps(circuit());
+  renderOverview();
+  selectCircuit(state.ci, false);
+  // handle for scripted checks from the browser console
+  window.ramViewer = { state, goTo, selectCircuit, setPlaying, renderFrame };
+}
+
+init();
+</script>
+</body>
+</html>

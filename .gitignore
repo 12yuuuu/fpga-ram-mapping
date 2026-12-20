@@ -1,0 +1,13 @@
+# build and run outputs
+ram_mapper
+mapping.txt
+trace.txt
+viewer.html
+*.o
+# course inputs (not redistributed)
+logical_rams.txt
+logic_block_count.txt
+checker
+checker_mac
+__pycache__/
+.DS_Store

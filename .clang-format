@@ -1,0 +1,13 @@
+# GenAI use: I discussed my ideas for the first version of this design with
+# Claude Opus 5.5. Claude wrote the later versions, including this file,
+# during debugging and code review, after I confirmed each change, and I
+# checked each of them. I code-reviewed the complete file and all comments
+# myself (with wording suggested by Claude).
+
+# Code style of the RAM mapper: Google style with 4-space indents and 120-column lines.
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -2
+DerivePointerAlignment: false
+PointerAlignment: Left
